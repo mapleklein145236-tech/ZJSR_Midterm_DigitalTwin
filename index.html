@@ -1,0 +1,1519 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数字孪生校园绿能监测系统</title>
+<style>
+  :root {
+    --glass-bg: rgba(8, 12, 24, 0.72);
+    --glass-border: rgba(120, 140, 255, 0.18);
+    --accent: #8060ff;
+    --accent2: #ff8c42;
+    --text: #d0d8f0;
+    --text-dim: #7888aa;
+    --font-tech: 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+    --font-mono: 'Cascadia Code','Consolas','Courier New',monospace;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background:#020208; overflow:hidden; font-family:var(--font-tech);
+    user-select:none; height:100vh; width:100vw;
+  }
+  #canvas-container { position:fixed; inset:0; z-index:1; }
+  canvas { display:block; }
+
+  /* 加载画面 */
+  #loading {
+    position:fixed; inset:0; z-index:200;
+    background:#020208; display:flex; flex-direction:column;
+    align-items:center; justify-content:center;
+    transition:opacity 0.7s;
+  }
+  #loading.hidden { opacity:0; pointer-events:none; }
+  .loader-ring {
+    width:50px; height:50px;
+    border:3px solid rgba(120,140,255,0.15);
+    border-top-color:var(--accent);
+    border-radius:50%;
+    animation:spin 0.9s linear infinite;
+    margin-bottom:20px;
+  }
+  @keyframes spin { to{transform:rotate(360deg);} }
+  .loader-text { color:var(--text-dim); font-size:13px; letter-spacing:3px; }
+  .loader-progress {
+    color:var(--accent); font-family:var(--font-mono); font-size:24px;
+    margin-top:8px; letter-spacing:2px;
+  }
+
+  /* ==================== 全息数据面板 (右上) ==================== */
+  #holo-panel {
+    position:fixed; right:22px; top:50%; transform:translateY(-50%) translateX(110%);
+    z-index:10; width:310px;
+    background:var(--glass-bg);
+    backdrop-filter:blur(30px) saturate(180%);
+    -webkit-backdrop-filter:blur(30px) saturate(180%);
+    border:1px solid var(--glass-border);
+    border-radius:18px;
+    padding:26px 22px 22px;
+    color:var(--text);
+    transition:transform 0.5s cubic-bezier(0.22,0.61,0.36,1);
+    box-shadow:0 16px 64px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.04);
+  }
+  #holo-panel.visible { transform:translateY(-50%) translateX(0); }
+
+  #holo-panel .panel-header {
+    display:flex; align-items:center; gap:10px; margin-bottom:20px;
+    padding-bottom:14px; border-bottom:1px solid rgba(255,255,255,0.08);
+  }
+  #holo-panel .status-dot {
+    width:10px; height:10px; border-radius:50%;
+    background:#00ff88; box-shadow:0 0 12px #00ff88;
+    animation:pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.35} }
+  #holo-panel .panel-title { font-size:15px; font-weight:600; letter-spacing:1px; color:#c0d0ff; }
+  #holo-panel .panel-subtitle { font-size:11px; color:var(--text-dim); letter-spacing:2px; }
+
+  #holo-panel .data-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  #holo-panel .data-cell {
+    background:rgba(255,255,255,0.03); border-radius:10px;
+    padding:12px 14px; border:1px solid rgba(255,255,255,0.05);
+  }
+  #holo-panel .data-cell .cell-label {
+    font-size:10px; color:var(--text-dim); letter-spacing:1.5px;
+    text-transform:uppercase; margin-bottom:6px;
+  }
+  #holo-panel .data-cell .cell-value {
+    font-family:var(--font-mono); font-size:18px; font-weight:600;
+    color:var(--text);
+  }
+  #holo-panel .data-cell .cell-value.accent { color:var(--accent); }
+  #holo-panel .data-cell .cell-value.warn { color:var(--accent2); }
+
+  /* 动态柱状条 */
+  #holo-panel .bar-row { margin-top:6px; }
+  #holo-panel .bar-label {
+    display:flex; justify-content:space-between;
+    font-size:10px; color:var(--text-dim); letter-spacing:1px; margin-bottom:4px;
+  }
+  #holo-panel .bar-track {
+    height:6px; background:rgba(255,255,255,0.06); border-radius:3px; overflow:hidden;
+  }
+  #holo-panel .bar-fill {
+    height:100%; border-radius:3px;
+    background:linear-gradient(90deg, var(--accent), #c080ff);
+    transition:width 0.8s ease;
+    box-shadow:0 0 8px rgba(128,96,255,0.5);
+  }
+  #holo-panel .bar-fill.solar {
+    background:linear-gradient(90deg, #ffaa30, var(--accent2));
+    box-shadow:0 0 8px rgba(255,140,66,0.5);
+  }
+
+  #close-panel {
+    position:absolute; top:14px; right:16px;
+    background:none; border:none; color:var(--text-dim); font-size:20px;
+    cursor:pointer; transition:color 0.2s;
+  }
+  #close-panel:hover { color:#fff; }
+
+  /* ==================== 控制按钮组 (左下) ==================== */
+  #ctrl-group {
+    position:fixed; bottom:36px; left:26px; z-index:10;
+    display:flex; flex-direction:column; gap:8px;
+  }
+  .ctrl-btn {
+    display:flex; align-items:center; gap:10px;
+    padding:10px 18px;
+    background:var(--glass-bg);
+    backdrop-filter:blur(16px);
+    -webkit-backdrop-filter:blur(16px);
+    border:1px solid var(--glass-border);
+    border-radius:10px;
+    color:var(--text);
+    font-size:12px; font-family:inherit; letter-spacing:1px;
+    cursor:pointer;
+    transition:all 0.3s cubic-bezier(0.22,0.61,0.36,1);
+  }
+  .ctrl-btn:hover {
+    background:rgba(120,140,255,0.12);
+    border-color:rgba(120,140,255,0.35);
+    box-shadow:0 0 20px rgba(120,140,255,0.12);
+  }
+  .ctrl-btn.active {
+    background:rgba(128,96,255,0.2);
+    border-color:var(--accent);
+    box-shadow:0 0 24px rgba(128,96,255,0.2);
+  }
+  .ctrl-btn .btn-icon {
+    width:20px; height:20px; display:flex; align-items:center; justify-content:center;
+    font-size:14px; opacity:0.8;
+  }
+  .ctrl-btn .btn-label { flex:1; }
+
+  /* 切换开关 */
+  .ctrl-btn .toggle-sw {
+    width:32px; height:18px; border-radius:9px;
+    background:rgba(255,255,255,0.12);
+    position:relative; transition:background 0.3s;
+    flex-shrink:0;
+  }
+  .ctrl-btn .toggle-sw::after {
+    content:''; position:absolute; top:2px; left:2px;
+    width:14px; height:14px; border-radius:50%;
+    background:#ccc;
+    transition:all 0.3s;
+  }
+  .ctrl-btn.on .toggle-sw { background:rgba(128,96,255,0.55); }
+  .ctrl-btn.on .toggle-sw::after { transform:translateX(14px); background:#fff; }
+
+  /* 教学楼提示 */
+  #building-tip {
+    position:fixed; right:22px; top:22px; z-index:10;
+    padding:10px 20px;
+    background:var(--glass-bg); backdrop-filter:blur(14px);
+    border:1px solid var(--glass-border); border-radius:10px;
+    color:var(--accent); font-size:12px; letter-spacing:1px;
+    opacity:0; transform:translateY(-10px);
+    transition:all 0.35s cubic-bezier(0.22,0.61,0.36,1);
+  }
+  #building-tip.visible { opacity:1; transform:translateY(0); }
+
+  /* 底部标题 */
+  #credit {
+    position:fixed; bottom:38px; left:50%; transform:translateX(-50%);
+    z-index:10; color:rgba(255,255,255,0.18); font-size:11px; letter-spacing:4px;
+    pointer-events:none;
+  }
+
+  @media (max-width:768px) {
+    #holo-panel { width:270px; right:6px; padding:18px 14px; }
+    #ctrl-group { bottom:16px; left:10px; gap:5px; }
+    .ctrl-btn { padding:8px 12px; font-size:10px; gap:6px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+
+<div id="loading">
+  <div class="loader-ring"></div>
+  <span class="loader-text">系统初始化中...</span>
+  <span class="loader-progress" id="loader-pct"></span>
+</div>
+
+<!-- 全息数据面板 -->
+<div id="holo-panel">
+  <button id="close-panel">&times;</button>
+  <div class="panel-header">
+    <div class="status-dot"></div>
+    <div>
+      <div class="panel-title">校园绿能实时监测中心</div>
+      <div class="panel-subtitle">设备编号：CG-V-CAMPUS-01</div>
+    </div>
+  </div>
+
+  <div class="data-grid">
+    <div class="data-cell">
+      <div class="cell-label">运行状态</div>
+      <div class="cell-value accent" id="val-grid">运行良好 - Level 8</div>
+    </div>
+    <div class="data-cell">
+      <div class="cell-label">电网负载</div>
+      <div class="cell-value warn" id="val-solar">稳定 (1.2 MW)</div>
+    </div>
+    <div class="data-cell">
+      <div class="cell-label">光伏充电</div>
+      <div class="cell-value" id="val-pm25">98% (正在充电)</div>
+    </div>
+    <div class="data-cell">
+      <div class="cell-label">环境温度</div>
+      <div class="cell-value" id="val-temp">25.8 ℃</div>
+    </div>
+  </div>
+
+  <div class="bar-row" style="margin-top:14px;">
+    <div class="bar-label"><span>电网负载率</span><span id="val-load-pct">78%</span></div>
+    <div class="bar-track"><div class="bar-fill" id="bar-load" style="width:78%;"></div></div>
+  </div>
+  <div class="bar-row" style="margin-top:10px;">
+    <div class="bar-label"><span>光伏转化率</span><span id="val-solar-pct">62%</span></div>
+    <div class="bar-track"><div class="bar-fill solar" id="bar-solar" style="width:62%;"></div></div>
+  </div>
+
+  <div style="margin-top:16px; font-size:10px; color:var(--text-dim); letter-spacing:1px; display:flex; justify-content:space-between;">
+    <span>空气质量: <span style="color:#00ff88;">优 (PM2.5: 12)</span></span>
+    <span id="val-time">--:--:--</span>
+  </div>
+</div>
+
+<!-- 教学楼提示 -->
+<div id="building-tip"></div>
+
+<!-- 控制按钮组 -->
+<div id="ctrl-group">
+  <button class="ctrl-btn active" id="btn-overview">
+    <span class="btn-icon">◎</span>
+    <span class="btn-label">全局视角</span>
+  </button>
+  <button class="ctrl-btn" id="btn-detail">
+    <span class="btn-icon">◉</span>
+    <span class="btn-label">设备巡检</span>
+  </button>
+  <div class="ctrl-btn on" id="btn-vegetation">
+    <span class="btn-icon">🌿</span>
+    <span class="btn-label">植被开关</span>
+    <div class="toggle-sw"></div>
+  </div>
+  <div class="ctrl-btn" id="btn-mode">
+    <span class="btn-icon">◑</span>
+    <span class="btn-label">昼夜锁定</span>
+    <div class="toggle-sw"></div>
+  </div>
+</div>
+
+<div id="credit">ZHEJIANG SHUREN UNIVERSITY · DIGITAL TWIN CAMPUS</div>
+
+<!-- ==================== Import Map ==================== -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+// ══════════════════════════════════════════════════════════════
+// (A) DOM 引用
+// ══════════════════════════════════════════════════════════════
+function ensureContainer(id) {
+  let el = document.getElementById(id);
+  if (!el) { el = document.createElement('div'); el.id = id; el.style.cssText = 'position:fixed;inset:0;z-index:1;'; document.body.appendChild(el); }
+  return el;
+}
+
+const container    = ensureContainer('canvas-container');
+const loadingEl    = document.getElementById('loading');
+const loaderPctEl  = document.getElementById('loader-pct');
+const holoPanel    = document.getElementById('holo-panel');
+const closeBtn     = document.getElementById('close-panel');
+const buildingTip  = document.getElementById('building-tip');
+const btnOverview   = document.getElementById('btn-overview');
+const btnDetail     = document.getElementById('btn-detail');
+const btnVegetation = document.getElementById('btn-vegetation');
+const btnMode       = document.getElementById('btn-mode');
+
+// ══════════════════════════════════════════════════════════════
+// (B) 全局状态 — 跨函数共享的核心引用
+// ══════════════════════════════════════════════════════════════
+let renderer, scene, camera, composer, bloomPass, controls;
+let hemiLight, sunLight, ambientLight, moonLight;
+let groundMat, bldMat, lampHeadMat;
+let coreModel = null;
+let bldMesh, roofCapIM, bldZones, bldMeta, bldOriginalColors;
+let buildingGroup, entryAnim;
+let vegetationGroup;
+let cloudIM, cloudMeta;          // InstancedMesh 云层
+let flowOrbIM, flowOrbMeta;     // InstancedMesh 能源光球
+let dustGeom, dustMat;
+let indicatorRing, innerRing;
+let rainGeom, rainMat;
+let lampSpotLights;
+let cycleTime = 0, cycleLocked = false;
+let tweenState;
+let raycaster, mouse;
+let hoveredBldIdx = -1;
+
+// ══════════════════════════════════════════════════════════════
+// (C) 工具函数
+// ══════════════════════════════════════════════════════════════
+function easeOutExpo(t) { return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t); }
+function easeInOutCubic(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+
+function hideLoading() {
+  if (!loadingEl) return;
+  loadingEl.classList.add('hidden');
+  setTimeout(() => { if (loadingEl.parentNode) loadingEl.remove(); }, 700);
+}
+
+// ══════════════════════════════════════════════════════════════
+// (D) 加载管理器 — 全局 Loading Manager
+// ══════════════════════════════════════════════════════════════
+function initLoadingManager() {
+  const manager = new THREE.LoadingManager();
+  manager.onStart = () => {
+    if (loaderPctEl) loaderPctEl.textContent = '0%';
+  };
+  manager.onProgress = (url, loaded, total) => {
+    if (loaderPctEl) loaderPctEl.textContent = `${Math.round((loaded / total) * 100)}%`;
+  };
+  manager.onLoad = () => {
+    hideLoading();
+    console.log('  所有资源加载完成');
+  };
+  manager.onError = (url) => {
+    console.warn('  资源加载失败:', url);
+  };
+  return manager;
+}
+
+// ══════════════════════════════════════════════════════════════
+// (E) initScene — 渲染器 / 场景 / 相机 / 后处理 / 控制器
+// ══════════════════════════════════════════════════════════════
+function initScene() {
+  // --- 渲染器 ---
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
+  container.appendChild(renderer.domElement);
+
+  // --- 场景 ---
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x050510);
+  scene.fog = new THREE.FogExp2(0x050510, 0.004);
+
+  // --- 相机 ---
+  camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 600);
+  camera.position.set(35, 22, 55);
+  camera.lookAt(0, 5, -20);
+
+  // --- 后处理 Bloom ---
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.55, 0.4, 0.55
+  );
+  composer.addPass(bloomPass);
+
+  // --- OrbitControls ---
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.minDistance = 5;
+  controls.maxDistance = 200;
+  controls.maxPolarAngle = Math.PI * 0.48;
+  controls.target.set(0, 15, 0);
+  controls.update();
+
+  console.log('  initScene: 渲染器 + 场景 + 相机 + Bloom + OrbitControls 就绪');
+}
+
+// ══════════════════════════════════════════════════════════════
+// (F) initLights — 半球光 / 主光源 / 环境光 / 月光
+// ══════════════════════════════════════════════════════════════
+function initLights() {
+  hemiLight = new THREE.HemisphereLight(0x112244, 0x110022, 0.55);
+  scene.add(hemiLight);
+
+  sunLight = new THREE.DirectionalLight(0xff8c42, 3.5);
+  sunLight.position.set(120, 100, -60);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.width = 4096;
+  sunLight.shadow.mapSize.height = 4096;
+  sunLight.shadow.camera.near = 1;
+  sunLight.shadow.camera.far = 500;
+  sunLight.shadow.camera.left = -200;
+  sunLight.shadow.camera.right = 200;
+  sunLight.shadow.camera.top = 200;
+  sunLight.shadow.camera.bottom = -200;
+  sunLight.shadow.bias = -0.0004;
+  sunLight.shadow.normalBias = 0.03;
+  scene.add(sunLight);
+
+  ambientLight = new THREE.AmbientLight(0x111122, 0.25);
+  scene.add(ambientLight);
+
+  moonLight = new THREE.DirectionalLight(0x334488, 0);
+  moonLight.position.set(-50, 80, 60);
+  scene.add(moonLight);
+
+  console.log('  initLights: 半球光 + 主方向光(阴影) + 环境光 + 月光补光 就绪');
+}
+
+// ══════════════════════════════════════════════════════════════
+// (G) initObjects — 地台 / 道路 / 建筑 / 植被 / 云层 / 路灯 / 特效
+// ══════════════════════════════════════════════════════════════
+
+// --- G.1 地台纹理 ---
+function createGroundTexture() {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#0a0a16';
+  ctx.fillRect(0, 0, size, size);
+
+  const fineGrid = 64;
+  ctx.strokeStyle = 'rgba(30,35,60,0.4)';
+  ctx.lineWidth = 0.5;
+  for (let i = 0; i <= fineGrid; i++) {
+    const p = (i / fineGrid) * size;
+    ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(size, p); ctx.stroke();
+  }
+
+  const coarseGrid = 16;
+  ctx.strokeStyle = 'rgba(50,55,90,0.55)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= coarseGrid; i++) {
+    const p = (i / coarseGrid) * size;
+    ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(size, p); ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(100,80,220,0.55)';
+  ctx.lineWidth = 3;
+  ctx.shadowColor = 'rgba(120,100,255,0.7)';
+  ctx.shadowBlur = 14;
+  for (let i = 0; i <= coarseGrid; i += 4) {
+    const p = (i / coarseGrid) * size;
+    ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(size, p); ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(140,120,255,0.7)';
+  ctx.lineWidth = 4;
+  ctx.shadowBlur = 20;
+  ctx.beginPath(); ctx.moveTo(size / 2, 0); ctx.lineTo(size / 2, size); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, size / 2); ctx.lineTo(size, size / 2); ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 8);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// --- G.2 建筑窗格纹理 ---
+function createWindowTex() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#12121e';
+  ctx.fillRect(0, 0, 128, 256);
+  const cols = 10, rows = 20;
+  const cw = 8, ch = 8;
+  const gx = (128 - cols * cw) / (cols + 1);
+  const gy = (256 - rows * ch) / (rows + 1);
+  for (let r = 0; r < rows; r++) {
+    for (let col = 0; col < cols; col++) {
+      const lit = Math.random() > 0.35;
+      ctx.fillStyle = lit ? '#ffdd88' : '#0a0a18';
+      ctx.fillRect(gx + col * (cw + gx), gy + r * (ch + gy), cw, ch);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// --- G.3 云层纹理 ---
+function createCloudTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 128;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(128, 64, 0, 128, 64, 140);
+  grad.addColorStop(0, 'rgba(255,255,255,0.92)');
+  grad.addColorStop(0.25, 'rgba(255,255,255,0.65)');
+  grad.addColorStop(0.5, 'rgba(255,255,255,0.25)');
+  grad.addColorStop(0.75, 'rgba(255,255,255,0.05)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+// --- G.4 地台 ---
+function initGround() {
+  groundMat = new THREE.MeshStandardMaterial({
+    map: createGroundTexture(),
+    metalness: 0.55,
+    roughness: 0.3,
+    color: 0xcccccc,
+  });
+  groundMat.emissive = new THREE.Color(0x332266);
+  groundMat.emissiveIntensity = 0;
+
+  const groundGeom = new THREE.CylinderGeometry(250, 250, 0.4, 128);
+  const ground = new THREE.Mesh(groundGeom, groundMat);
+  ground.position.y = -0.2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+  console.log('  initGround: 250m 半径圆柱地台 + Canvas 程序化纹理');
+}
+
+// --- G.5 道路系统 ---
+function initRoads() {
+  const roadMat = new THREE.MeshStandardMaterial({ color: 0x2a2a30, roughness: 0.7, metalness: 0.15 });
+  const roadSpan = 500;
+
+  function createRoad(x, z, w, h) {
+    const geom = new THREE.PlaneGeometry(w, h);
+    const road = new THREE.Mesh(geom, roadMat);
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(x, 0.04, z);
+    road.receiveShadow = true;
+    return road;
+  }
+
+  const mainRoads = [
+    { x: 0, z: 0, w: 10, h: roadSpan },
+    { x: 0, z: 0, w: roadSpan, h: 10 },
+  ];
+  const secRoads = [
+    { x: -60, z: 0, w: 6, h: roadSpan }, { x: 60, z: 0, w: 6, h: roadSpan },
+    { x: 0, z: -60, w: roadSpan, h: 6 }, { x: 0, z: 60, w: roadSpan, h: 6 },
+  ];
+  const minorRoads = [
+    { x: -120, z: 0, w: 4, h: roadSpan }, { x: 120, z: 0, w: 4, h: roadSpan },
+    { x: 0, z: -120, w: roadSpan, h: 4 }, { x: 0, z: 120, w: roadSpan, h: 4 },
+  ];
+
+  [...mainRoads, ...secRoads, ...minorRoads].forEach(r => scene.add(createRoad(r.x, r.z, r.w, r.h)));
+
+  const ringGeom = new THREE.RingGeometry(14, 16, 80);
+  const ring = new THREE.Mesh(ringGeom, new THREE.MeshBasicMaterial({
+    color: 0x8060ff, side: THREE.DoubleSide, transparent: true, opacity: 0.45,
+  }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  scene.add(ring);
+  console.log('  initRoads: 主/次/支路 + 中心环岛');
+}
+
+// --- G.6 核心模型加载 ---
+function loadCoreModel(loadingManager) {
+  const gltfLoader = new GLTFLoader(loadingManager);
+
+  gltfLoader.load(
+    './models/core.glb',
+    (gltf) => {
+      coreModel = gltf.scene;
+      coreModel.position.set(0, 0.1, 0);
+
+      const box = new THREE.Box3().setFromObject(coreModel);
+      const size = box.getSize(new THREE.Vector3());
+      const targetHeight = 35;
+      const scaleFactor = targetHeight / Math.max(size.y, 0.1);
+      coreModel.scale.setScalar(scaleFactor);
+
+      const newBox = new THREE.Box3().setFromObject(coreModel);
+      const minY = newBox.min.y;
+      coreModel.position.y = -minY + 0.05;
+
+      coreModel.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+          if (child.material && child.material.emissive && child.material.emissiveIntensity !== undefined) {
+            if (!child.material.emissive.equals(new THREE.Color(0x000000))) {
+              child.material.emissiveIntensity = (child.material.emissiveIntensity || 0.5) * 2.0;
+            }
+          }
+        }
+      });
+
+      scene.add(coreModel);
+      console.log(`  核心模型: 已缩放至 ${(size.y * scaleFactor).toFixed(1)}m 高，居中于原点`);
+    },
+    (p) => {
+      if (p.total > 0) {
+        const pct = Math.round((p.loaded / p.total) * 100);
+        document.querySelector('.loader-text').textContent = `系统初始化中... ${pct}%`;
+        if (loaderPctEl) loaderPctEl.textContent = `${pct}%`;
+      }
+    },
+    () => { createFallbackCore(); }
+  );
+}
+
+function createFallbackCore() {
+  const g = new THREE.Group();
+  const main = new THREE.Mesh(
+    new THREE.CylinderGeometry(4, 5, 35, 24),
+    new THREE.MeshStandardMaterial({ color: 0x334466, metalness: 0.75, roughness: 0.15, emissive: 0x112244, emissiveIntensity: 0.6 })
+  );
+  main.position.y = 17.5;
+  main.castShadow = true; main.receiveShadow = true;
+  g.add(main);
+  coreModel = g;
+  coreModel.position.set(0, 0.1, 0);
+  scene.add(coreModel);
+}
+
+// --- G.7 教学楼群 (InstancedMesh) ---
+function initBuildings() {
+  const winTex = createWindowTex();
+  bldMat = new THREE.MeshStandardMaterial({
+    map: winTex, roughness: 0.45, metalness: 0.35,
+    emissive: 0xffcc88, emissiveIntensity: 0.4, emissiveMap: winTex,
+  });
+
+  const bldBaseGeom = new THREE.BoxGeometry(1, 1, 1);
+  const bldCount = 40;
+  bldMesh = new THREE.InstancedMesh(bldBaseGeom, bldMat, bldCount);
+  bldMesh.castShadow = true;
+  bldMesh.receiveShadow = true;
+  bldMesh.name = 'Buildings';
+
+  const zones = [
+    { name: '科技区', cx: -90, cz: -90, rx: 60, rz: 60, count: 10 },
+    { name: '人文区', cx: 90, cz: -90, rx: 60, rz: 60, count: 10 },
+    { name: '图书馆', cx: -90, cz: 90, rx: 60, rz: 60, count: 8 },
+    { name: '科研区', cx: 90, cz: 90, rx: 60, rz: 60, count: 12 },
+  ];
+
+  bldZones = new Array(bldCount);
+  bldMeta = [];
+  let bi = 0;
+  const dummy = new THREE.Object3D();
+
+  zones.forEach(zone => {
+    for (let i = 0; i < zone.count && bi < bldCount; i++) {
+      const x = zone.cx + (Math.random() - 0.5) * zone.rx * 2;
+      const z = zone.cz + (Math.random() - 0.5) * zone.rz * 2;
+      if (Math.abs(x) < 25 && Math.abs(z) < 25) continue;
+
+      const h = 10 + Math.random() * 20;
+      const w = 4 + Math.random() * 8;
+      const d = 4 + Math.random() * 8;
+      const rotY = Math.random() * Math.PI;
+
+      dummy.position.set(x, h / 2, z);
+      dummy.scale.set(w, h, d);
+      dummy.rotation.y = rotY;
+      dummy.updateMatrix();
+      bldMesh.setMatrixAt(bi, dummy.matrix);
+
+      const warmth = 0.7 + Math.random() * 0.3;
+      bldMesh.setColorAt(bi, new THREE.Color(warmth, warmth * 0.8, warmth * 0.55));
+      bldZones[bi] = zone.name;
+      bldMeta.push({ x, z, h, w, d, rotY });
+      bi++;
+    }
+  });
+
+  bldMesh.count = bi;
+  bldMesh.instanceMatrix.needsUpdate = true;
+  if (bldMesh.instanceColor) bldMesh.instanceColor.needsUpdate = true;
+
+  bldOriginalColors = [];
+  for (let i = 0; i < bi; i++) {
+    const col = new THREE.Color();
+    bldMesh.getColorAt(i, col);
+    bldOriginalColors.push(col);
+  }
+
+  // 屋顶盖 (InstancedMesh)
+  const roofCapGeom = new THREE.BoxGeometry(1, 0.25, 1);
+  const roofCapMat = new THREE.MeshStandardMaterial({ color: 0x2a2830, roughness: 0.7, metalness: 0.25 });
+  roofCapIM = new THREE.InstancedMesh(roofCapGeom, roofCapMat, bi);
+  roofCapIM.castShadow = true;
+  roofCapIM.receiveShadow = true;
+
+  bldMeta.forEach((m, idx) => {
+    dummy.position.set(m.x, m.h + 0.125, m.z);
+    dummy.scale.set(m.w + 0.3, 1, m.d + 0.3);
+    dummy.rotation.y = m.rotY;
+    dummy.updateMatrix();
+    roofCapIM.setMatrixAt(idx, dummy.matrix);
+  });
+  roofCapIM.instanceMatrix.needsUpdate = true;
+
+  // 入场动画容器
+  buildingGroup = new THREE.Group();
+  buildingGroup.name = 'BuildingGroup';
+  buildingGroup.position.y = -50;
+  buildingGroup.add(bldMesh);
+  buildingGroup.add(roofCapIM);
+  scene.add(buildingGroup);
+
+  entryAnim = { active: true, startTime: performance.now(), duration: 2000 };
+
+  console.log(`  教学楼群: ${bi} 栋 (InstancedMesh) + 屋顶盖 + 入场动画就绪`);
+}
+
+// --- G.8 植被系统 (InstancedMesh) ---
+function initVegetation() {
+  vegetationGroup = new THREE.Group();
+  vegetationGroup.name = 'Vegetation';
+
+  const TREE_COUNT = 3200;
+
+  const trunkGeom = new THREE.CylinderGeometry(0.18, 0.28, 4, 6);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3020, roughness: 0.85 });
+  const treeTrunkIM = new THREE.InstancedMesh(trunkGeom, trunkMat, TREE_COUNT);
+  treeTrunkIM.castShadow = true;
+  treeTrunkIM.receiveShadow = true;
+
+  const canopyGeom = new THREE.ConeGeometry(2.5, 5, 8, 3);
+  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x2d5a20, roughness: 0.7 });
+  const treeCanopyIM = new THREE.InstancedMesh(canopyGeom, canopyMat, TREE_COUNT);
+  treeCanopyIM.castShadow = true;
+  treeCanopyIM.receiveShadow = true;
+
+  vegetationGroup.add(treeTrunkIM);
+  vegetationGroup.add(treeCanopyIM);
+  scene.add(vegetationGroup);
+
+  function isOnRoad(x, z) {
+    const roadsX = [0, -60, 60, -120, 120];
+    const roadsZ = [0, -60, 60, -120, 120];
+    for (const rx of roadsX) if (Math.abs(x - rx) < 6) return true;
+    for (const rz of roadsZ) if (Math.abs(z - rz) < 6) return true;
+    return false;
+  }
+
+  function isInsideBuilding(x, z) {
+    if (Math.abs(x) < 18 && Math.abs(z) < 18) return true;
+    return false;
+  }
+
+  let ti = 0;
+  const treePos = [];
+  const dummy = new THREE.Object3D();
+  const roadOffsets = [0, -60, 60, -120, 120];
+
+  roadOffsets.forEach(ro => {
+    for (let p = -230; p <= 230 && ti < TREE_COUNT; p += 3 + Math.random() * 3) {
+      treePos.push({ x: p + (Math.random() - 0.5) * 6, z: ro + (Math.random() > 0.5 ? 7 : -7) + (Math.random() - 0.5) * 4 });
+      treePos.push({ x: ro + (Math.random() > 0.5 ? 7 : -7) + (Math.random() - 0.5) * 4, z: p + (Math.random() - 0.5) * 6 });
+    }
+  });
+
+  for (let a = 0; a < 6000 && ti < TREE_COUNT; a++) {
+    const angle = Math.random() * Math.PI * 2;
+    const r = 20 + Math.random() * 230;
+    const x = Math.cos(angle) * r;
+    const z = Math.sin(angle) * r;
+    if (isOnRoad(x, z) || isInsideBuilding(x, z)) continue;
+    treePos.push({ x, z });
+  }
+
+  treePos.forEach((pos, i) => {
+    if (i >= TREE_COUNT) return;
+    const h = 3.5 + Math.random() * 2;
+    const s = 0.7 + Math.random() * 0.7;
+
+    dummy.position.set(pos.x, h / 2, pos.z);
+    dummy.rotation.set(0, Math.random() * Math.PI * 2, Math.random() * 0.15 - 0.075);
+    dummy.scale.set(s, h / 4, s);
+    dummy.updateMatrix();
+    treeTrunkIM.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(pos.x, h + 2 * s, pos.z);
+    dummy.scale.set(s * 1.1, s, s * 1.1);
+    dummy.updateMatrix();
+    treeCanopyIM.setMatrixAt(i, dummy.matrix);
+
+    treeTrunkIM.setColorAt(i, new THREE.Color(0.28 + Math.random() * 0.06, 0.20 + Math.random() * 0.05, 0.14 + Math.random() * 0.04));
+    treeCanopyIM.setColorAt(i, new THREE.Color(0.14 + Math.random() * 0.06, 0.30 + Math.random() * 0.12, 0.14 + Math.random() * 0.06));
+    ti++;
+  });
+
+  treeTrunkIM.count = treeCanopyIM.count = ti;
+  treeTrunkIM.instanceMatrix.needsUpdate = treeCanopyIM.instanceMatrix.needsUpdate = true;
+  if (treeTrunkIM.instanceColor) treeTrunkIM.instanceColor.needsUpdate = true;
+  if (treeCanopyIM.instanceColor) treeCanopyIM.instanceColor.needsUpdate = true;
+  console.log(`  植被系统: ${ti} 棵树 (InstancedMesh)`);
+}
+
+// --- G.9 动态云层 (InstancedMesh) ---
+function initClouds() {
+  const CLOUD_COUNT = 50;
+  const baseGeom = new THREE.PlaneGeometry(1, 1); // 通过 scale 控制尺寸
+  const cloudTex = createCloudTexture();
+  const cloudMaterial = new THREE.MeshBasicMaterial({
+    map: cloudTex, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  });
+
+  cloudIM = new THREE.InstancedMesh(baseGeom, cloudMaterial, CLOUD_COUNT);
+  cloudIM.name = 'Clouds';
+
+  cloudMeta = [];
+  const dummy = new THREE.Object3D();
+
+  for (let i = 0; i < CLOUD_COUNT; i++) {
+    const w = 25 + Math.random() * 50;
+    const h = w * 0.45;
+    const px = (Math.random() - 0.5) * 400;
+    const py = 100 + Math.random() * 50;
+    const pz = (Math.random() - 0.5) * 400;
+    const rotY = Math.random() * Math.PI;
+    const speed = 0.3 + Math.random() * 1.8;
+
+    dummy.position.set(px, py, pz);
+    dummy.scale.set(w, h, 1);
+    dummy.rotation.set(0, rotY, 0);
+    dummy.updateMatrix();
+    cloudIM.setMatrixAt(i, dummy.matrix);
+
+    cloudMeta.push({ speed, baseY: py });
+  }
+
+  cloudIM.instanceMatrix.needsUpdate = true;
+  scene.add(cloudIM);
+  console.log(`  云层系统: ${CLOUD_COUNT} 片 (InstancedMesh)`);
+}
+
+// --- G.10 能源汇聚流光 (InstancedMesh 光球) ---
+function initEnergyRails() {
+  const energyRailGroup = new THREE.Group();
+  energyRailGroup.name = 'EnergyRails';
+
+  const railDefs = [
+    { axis: 'x', fc: 3.5, dir: 1 },
+    { axis: 'x', fc: -3.5, dir: -1 },
+    { axis: 'z', fc: 3.5, dir: 1 },
+    { axis: 'z', fc: -3.5, dir: -1 },
+  ];
+
+  // 轨道底面（半透明发光条）
+  railDefs.forEach(({ axis, fc }) => {
+    const railGeom = axis === 'x' ? new THREE.PlaneGeometry(500, 0.5) : new THREE.PlaneGeometry(0.5, 500);
+    const railMat = new THREE.MeshBasicMaterial({
+      color: 0x00ccff, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const rail = new THREE.Mesh(railGeom, railMat);
+    rail.rotation.x = -Math.PI / 2;
+    if (axis === 'x') rail.position.set(0, 0.52, fc);
+    else rail.position.set(fc, 0.52, 0);
+    energyRailGroup.add(rail);
+  });
+
+  // 流动光球 (InstancedMesh)
+  const ORB_COUNT = 80;
+  const orbGeom = new THREE.SphereGeometry(0.35, 8, 6);
+  const orbMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false,
+  });
+
+  flowOrbIM = new THREE.InstancedMesh(orbGeom, orbMaterial, ORB_COUNT);
+  flowOrbIM.name = 'FlowOrbs';
+
+  flowOrbMeta = [];
+  const dummy = new THREE.Object3D();
+  let oi = 0;
+
+  railDefs.forEach(({ axis, fc, dir }) => {
+    for (let i = 0; i < 20; i++) {
+      const progress = i / 20;
+      const dist = (1 - progress) * 240;
+
+      if (axis === 'x') dummy.position.set(dir * dist, 0.55, fc);
+      else dummy.position.set(fc, 0.55, dir * dist);
+      dummy.scale.setScalar(1);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      flowOrbIM.setMatrixAt(oi, dummy.matrix);
+
+      const brightness = 0.2 + progress * 0.7;
+      flowOrbIM.setColorAt(oi, new THREE.Color(0.00, brightness, brightness));
+
+      flowOrbMeta.push({ axis, fc, dir, progress, speed: 0.06 + Math.random() * 0.12 });
+      oi++;
+    }
+  });
+
+  flowOrbIM.instanceMatrix.needsUpdate = true;
+  if (flowOrbIM.instanceColor) flowOrbIM.instanceColor.needsUpdate = true;
+
+  energyRailGroup.add(flowOrbIM);
+  scene.add(energyRailGroup);
+  console.log(`  能源流光: 4 轨 + ${ORB_COUNT} 光球 (InstancedMesh)`);
+}
+
+// --- G.11 环境微光粒子 ---
+function initDustParticles() {
+  const dustCount = 400;
+  dustGeom = new THREE.BufferGeometry();
+  const dustPositions = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    dustPositions[i * 3] = (Math.random() - 0.5) * 350;
+    dustPositions[i * 3 + 1] = 2 + Math.random() * 80;
+    dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 350;
+  }
+  dustGeom.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+  dustMat = new THREE.PointsMaterial({
+    color: 0xaaccff, size: 0.35, transparent: true, opacity: 0.5, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const dustPoints = new THREE.Points(dustGeom, dustMat);
+  dustPoints.name = 'AmbientDust';
+  scene.add(dustPoints);
+  console.log(`  环境微尘: ${dustCount} 粒子`);
+}
+
+// --- G.12 浮动指示器 ---
+function initIndicatorRings() {
+  indicatorRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.8, 0.12, 16, 48),
+    new THREE.MeshStandardMaterial({ color: 0x00ffff, emissive: 0x00ffff, emissiveIntensity: 1.2, roughness: 0.2, metalness: 0.9 })
+  );
+  indicatorRing.rotation.x = Math.PI / 2;
+  indicatorRing.name = 'IndicatorRing';
+  scene.add(indicatorRing);
+
+  innerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.2, 0.08, 12, 36),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x88ccff, emissiveIntensity: 0.8, roughness: 0.15, metalness: 0.8 })
+  );
+  innerRing.rotation.x = Math.PI / 2;
+  innerRing.name = 'InnerRing';
+  scene.add(innerRing);
+}
+
+// --- G.13 降雨粒子系统 ---
+function initRainSystem() {
+  const rainCount = 2000;
+  rainGeom = new THREE.BufferGeometry();
+  const rainPositions = new Float32Array(rainCount * 3);
+  for (let i = 0; i < rainCount; i++) {
+    rainPositions[i * 3] = (Math.random() - 0.5) * 400;
+    rainPositions[i * 3 + 1] = Math.random() * 120;
+    rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 400;
+  }
+  rainGeom.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+  rainMat = new THREE.PointsMaterial({
+    color: 0xaaccff, size: 0.35, transparent: true, opacity: 0, depthWrite: false,
+  });
+  const rainPoints = new THREE.Points(rainGeom, rainMat);
+  scene.add(rainPoints);
+}
+
+// --- G.14 智慧路灯系统 (InstancedMesh + SpotLight) ---
+function initStreetLamps() {
+  const poleGeom = new THREE.CylinderGeometry(0.12, 0.18, 6, 8);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.5, metalness: 0.9 });
+
+  const lampHeadGeom = new THREE.BoxGeometry(1.0, 0.2, 0.45);
+  lampHeadMat = new THREE.MeshStandardMaterial({ color: 0x333344, roughness: 0.25, metalness: 0.85, emissive: 0x00ffff, emissiveIntensity: 0 });
+
+  const shadeGeom = new THREE.ConeGeometry(0.18, 0.55, 1.2, 8);
+  const shadeMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4, metalness: 0.85 });
+
+  const shadeInnerGeom = new THREE.ConeGeometry(0.16, 0.50, 1.0, 8);
+  const shadeInnerMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.3, metalness: 0.1 });
+
+  const lampPosList = [];
+  const lampSeen = new Set();
+
+  function addLampNode(x, z) {
+    if (Math.abs(x) > 235 || Math.abs(z) > 235) return;
+    const key = `${Math.round(x / 2) * 2},${Math.round(z / 2) * 2}`;
+    if (lampSeen.has(key)) return;
+    lampSeen.add(key);
+    lampPosList.push({ x, z });
+  }
+
+  for (let a = 0; a < 8; a++) addLampNode(Math.cos(a / 8 * Math.PI * 2) * 17, Math.sin(a / 8 * Math.PI * 2) * 17);
+
+  const majorCross = [[60,0],[-60,0],[0,60],[0,-60]];
+  const minorCross = [[60,60],[-60,60],[60,-60],[-60,-60],[120,0],[-120,0],[0,120],[0,-120]];
+  [...majorCross, ...minorCross].forEach(([cx, cz]) => {
+    [[-9,-9],[9,-9],[-9,9],[9,9]].forEach(([ox, oz]) => addLampNode(cx + ox, cz + oz));
+  });
+
+  for (let p = -175; p <= 175; p += 50) {
+    if (Math.abs(p) < 40) continue;
+    addLampNode(-8, p); addLampNode(8, p);
+  }
+
+  [[-90,-90],[90,-90],[-90,90],[90,90],[-60,-40],[60,-40],[-60,40],[60,40]]
+    .forEach(([x, z]) => addLampNode(x, z));
+
+  const lampCount = lampPosList.length;
+
+  const poleIM      = new THREE.InstancedMesh(poleGeom, poleMat, lampCount);
+  const lampHeadIM  = new THREE.InstancedMesh(lampHeadGeom, lampHeadMat, lampCount);
+  const shadeIM     = new THREE.InstancedMesh(shadeGeom, shadeMat, lampCount);
+  const shadeInnerIM = new THREE.InstancedMesh(shadeInnerGeom, shadeInnerMat, lampCount);
+  poleIM.castShadow = true; poleIM.receiveShadow = true;
+
+  const lampGroup = new THREE.Group();
+  lampGroup.name = 'StreetLamps';
+  lampGroup.add(poleIM);
+  lampGroup.add(lampHeadIM);
+  lampGroup.add(shadeIM);
+  lampGroup.add(shadeInnerIM);
+  scene.add(lampGroup);
+
+  lampSpotLights = [];
+  const dummy = new THREE.Object3D();
+
+  lampPosList.forEach((pos, i) => {
+    dummy.position.set(pos.x, 3, pos.z);
+    dummy.scale.set(1, 1, 1); dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    poleIM.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(pos.x, 6, pos.z);
+    dummy.updateMatrix();
+    lampHeadIM.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(pos.x, 5.3, pos.z);
+    dummy.scale.set(1, 1, 1); dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    shadeIM.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(pos.x, 5.35, pos.z);
+    dummy.updateMatrix();
+    shadeInnerIM.setMatrixAt(i, dummy.matrix);
+
+    const spotLight = new THREE.SpotLight(0xE0FFFF, 0, 25, Math.PI / 4, 0.5, 2);
+    spotLight.position.set(pos.x, 5.0, pos.z);
+    const targetObj = new THREE.Object3D();
+    targetObj.position.set(pos.x, 0, pos.z);
+    scene.add(targetObj);
+    spotLight.target = targetObj;
+    scene.add(spotLight);
+    lampSpotLights.push(spotLight);
+  });
+
+  poleIM.instanceMatrix.needsUpdate = true;
+  lampHeadIM.instanceMatrix.needsUpdate = true;
+  shadeIM.instanceMatrix.needsUpdate = true;
+  shadeInnerIM.instanceMatrix.needsUpdate = true;
+
+  console.log(`  智慧路灯: ${lampCount} 盏 (InstancedMesh) + SpotLight`);
+}
+
+// --- 统一对象创建入口 ---
+function initObjects(loadingManager) {
+  initGround();
+  initRoads();
+  loadCoreModel(loadingManager);
+  initBuildings();
+  initVegetation();
+  initClouds();
+  initEnergyRails();
+  initDustParticles();
+  initIndicatorRings();
+  initRainSystem();
+  initStreetLamps();
+  console.log('  initObjects: 全部场景对象创建完成');
+}
+
+// ══════════════════════════════════════════════════════════════
+// (H) initUI — 按钮 / 面板 / 射线 / 键盘 / 窗口事件
+// ══════════════════════════════════════════════════════════════
+function initUI() {
+  // --- 相机补间状态 ---
+  const views = {
+    overview: { pos: new THREE.Vector3(70, 55, 75), target: new THREE.Vector3(0, 15, 0) },
+    detail:   { pos: new THREE.Vector3(18, 12, 28), target: new THREE.Vector3(0, 12, 0) },
+  };
+
+  tweenState = {
+    active: false,
+    startPos: new THREE.Vector3(), endPos: new THREE.Vector3(),
+    startTarget: new THREE.Vector3(), endTarget: new THREE.Vector3(),
+    startTime: 0, duration: 0,
+  };
+
+  function startTween(pos, target, dur = 1500) {
+    tweenState.active = true;
+    tweenState.startPos.copy(camera.position);
+    tweenState.endPos.copy(pos);
+    tweenState.startTarget.copy(controls.target);
+    tweenState.endTarget.copy(target);
+    tweenState.startTime = performance.now();
+    tweenState.duration = dur;
+  }
+
+  // --- 射线检测 ---
+  raycaster = new THREE.Raycaster();
+  mouse = new THREE.Vector2();
+
+  function raycastAll() {
+    raycaster.setFromCamera(mouse, camera);
+    const targets = [];
+    if (coreModel) targets.push(coreModel);
+    targets.push(bldMesh);
+    const hits = raycaster.intersectObjects(targets, true);
+    return hits.length > 0 ? hits[0] : null;
+  }
+
+  // --- 面板数据模拟 ---
+  function updatePanel() {
+    const level = 7 + Math.floor(Math.random() * 3);
+    const gridMW = (0.8 + Math.random() * 0.8).toFixed(1);
+    const solarPct = Math.round(92 + Math.random() * 7);
+    const temp = (24 + Math.random() * 4).toFixed(1);
+    const loadPct = Math.round(55 + Math.random() * 35);
+    const pvPct = Math.round(55 + Math.random() * 40);
+
+    document.getElementById('val-grid').textContent = '运行良好 - Level ' + level;
+    document.getElementById('val-solar').textContent = '稳定 (' + gridMW + ' MW)';
+    document.getElementById('val-pm25').textContent = solarPct + '% (正在充电)';
+    document.getElementById('val-temp').textContent = temp + ' ℃';
+    document.getElementById('val-load-pct').textContent = loadPct + '%';
+    document.getElementById('val-solar-pct').textContent = pvPct + '%';
+    document.getElementById('bar-load').style.width = loadPct + '%';
+    document.getElementById('bar-solar').style.width = pvPct + '%';
+    document.getElementById('val-time').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  }
+
+  updatePanel();
+  setInterval(updatePanel, 2500);
+
+  // --- 按钮事件 ---
+  btnOverview.addEventListener('click', () => {
+    startTween(views.overview.pos, views.overview.target);
+    btnOverview.classList.add('active'); btnDetail.classList.remove('active');
+  });
+
+  btnDetail.addEventListener('click', () => {
+    startTween(views.detail.pos, views.detail.target);
+    btnDetail.classList.add('active'); btnOverview.classList.remove('active');
+  });
+
+  btnVegetation.addEventListener('click', () => {
+    const on = btnVegetation.classList.toggle('on');
+    vegetationGroup.visible = on;
+    btnVegetation.querySelector('.btn-label').textContent = on ? '植被开关' : '植被已关';
+  });
+
+  btnMode.addEventListener('click', () => {
+    cycleLocked = btnMode.classList.toggle('on');
+    btnMode.querySelector('.btn-label').textContent = cycleLocked ? '已锁定' : '昼夜锁定';
+  });
+
+  closeBtn.addEventListener('click', (e) => {
+    e.stopPropagation(); holoPanel.classList.remove('visible');
+  });
+
+  // --- 场景点击 ---
+  let tipTimer;
+  window.addEventListener('click', (e) => {
+    if (e.target.closest('button') || e.target.closest('#holo-panel') || e.target.closest('#ctrl-group')) return;
+
+    const hit = raycastAll();
+    if (!hit) return;
+
+    let hitCore = false;
+    if (coreModel) {
+      let obj = hit.object;
+      while (obj && !hitCore) { if (obj === coreModel) hitCore = true; obj = obj.parent; }
+    }
+
+    if (hitCore) {
+      updatePanel();
+      holoPanel.classList.add('visible');
+      buildingTip.classList.remove('visible');
+    } else if (hit.instanceId !== undefined) {
+      const zone = bldZones[hit.instanceId] || '未知区域';
+      buildingTip.textContent = `${zone} · 教学楼 #${hit.instanceId + 1}`;
+      buildingTip.classList.add('visible');
+      holoPanel.classList.remove('visible');
+      clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => buildingTip.classList.remove('visible'), 3000);
+    }
+  });
+
+  // --- 建筑悬停高亮 ---
+  window.addEventListener('mousemove', (event) => {
+    mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+    mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+    raycaster.setFromCamera(mouse, camera);
+    const bldHits = raycaster.intersectObject(bldMesh);
+
+    if (bldHits.length > 0 && bldHits[0].instanceId !== undefined) {
+      const idx = bldHits[0].instanceId;
+      if (idx !== hoveredBldIdx) {
+        if (hoveredBldIdx >= 0 && hoveredBldIdx < bldOriginalColors.length) {
+          bldMesh.setColorAt(hoveredBldIdx, bldOriginalColors[hoveredBldIdx]);
+        }
+        hoveredBldIdx = idx;
+        bldMesh.setColorAt(hoveredBldIdx, new THREE.Color(0.35, 0.55, 0.9));
+        bldMesh.instanceColor.needsUpdate = true;
+        document.body.style.cursor = 'pointer';
+      }
+    } else {
+      if (hoveredBldIdx >= 0) {
+        if (hoveredBldIdx < bldOriginalColors.length) {
+          bldMesh.setColorAt(hoveredBldIdx, bldOriginalColors[hoveredBldIdx]);
+        }
+        bldMesh.instanceColor.needsUpdate = true;
+        hoveredBldIdx = -1;
+        document.body.style.cursor = 'default';
+      }
+    }
+  });
+
+  // --- 键盘快捷键 ---
+  window.addEventListener('keydown', (e) => {
+    switch (e.key.toLowerCase()) {
+      case '1': btnOverview.click(); break;
+      case '2': btnDetail.click(); break;
+      case 'v': btnVegetation.click(); break;
+      case 'n': btnMode.click(); break;
+      case 'escape': holoPanel.classList.remove('visible'); buildingTip.classList.remove('visible'); break;
+    }
+  });
+
+  // --- 窗口缩放 ---
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  console.log('  initUI: 按钮 / 面板 / 射线 / 键盘 / resize 事件绑定完成');
+}
+
+// ══════════════════════════════════════════════════════════════
+// (I) animate — 天气循环 / 动画更新 / 渲染
+// ══════════════════════════════════════════════════════════════
+const clock = new THREE.Clock();
+const CYCLE_DURATION = 30;
+
+const weatherKeys = [
+  { t: 0.0,  sun: 1.0, cloud: 0.1, rain: 0.0, night: 0.0 },
+  { t: 0.25, sun: 0.35, cloud: 0.9, rain: 0.0, night: 0.05 },
+  { t: 0.50, sun: 0.12, cloud: 0.6, rain: 1.0, night: 0.25 },
+  { t: 0.75, sun: 0.0,  cloud: 0.03, rain: 0.0, night: 1.0 },
+  { t: 1.00, sun: 1.0, cloud: 0.1, rain: 0.0, night: 0.0 },
+];
+
+const skyColors = [
+  new THREE.Color(0x6699dd), new THREE.Color(0x889999),
+  new THREE.Color(0x445566), new THREE.Color(0x010118),
+];
+const fogColors = [
+  new THREE.Color(0x6699dd), new THREE.Color(0x889999),
+  new THREE.Color(0x445566), new THREE.Color(0x010118),
+];
+
+const tmpColor = new THREE.Color();
+const dummy = new THREE.Object3D(); // 复用
+
+function weatherLerp(progress) {
+  let i = 0;
+  while (i < weatherKeys.length - 1 && weatherKeys[i + 1].t <= progress) i++;
+  const a = weatherKeys[i], b = weatherKeys[i + 1];
+  const raw = (progress - a.t) / (b.t - a.t);
+  const st = raw * raw * (3 - 2 * raw);
+  return {
+    sun: a.sun + (b.sun - a.sun) * st,
+    cloud: a.cloud + (b.cloud - a.cloud) * st,
+    rain: a.rain + (b.rain - a.rain) * st,
+    night: a.night + (b.night - a.night) * st,
+  };
+}
+
+function updateWeather(delta) {
+  if (!cycleLocked) cycleTime += delta;
+  const cycleProgress = (cycleTime % CYCLE_DURATION) / CYCLE_DURATION;
+  const w = weatherLerp(cycleProgress);
+
+  const stageFloat = cycleProgress * 4;
+  const stageIdx = Math.min(Math.floor(stageFloat), 3);
+  const stageFrac = stageFloat - stageIdx;
+  const nextIdx = (stageIdx + 1) % 4;
+  const skyColor = tmpColor.copy(skyColors[stageIdx]).lerp(skyColors[nextIdx], stageFrac);
+  scene.background = skyColor;
+  scene.fog.color.copy(fogColors[stageIdx]).lerp(fogColors[nextIdx], stageFrac);
+  scene.fog.density = 0.002 + w.rain * 0.006 + w.night * 0.003;
+
+  const sunAngle = cycleProgress * Math.PI * 2;
+  sunLight.position.x = Math.cos(sunAngle) * 100;
+  sunLight.position.y = Math.sin(sunAngle) * 80;
+  sunLight.intensity = 0.3 + w.sun * 4.2;
+  sunLight.color.set(0xff8c42).lerp(new THREE.Color(0xfffff0), w.sun);
+
+  ambientLight.intensity = 0.04 + w.sun * 0.3;
+  hemiLight.intensity = 0.08 + w.sun * 0.5;
+  moonLight.intensity = w.night * 1.5;
+
+  bloomPass.strength = 0.35 + w.night * 0.65;
+  bldMat.emissiveIntensity = 0.25 + w.night * 0.6;
+
+  const breathe = 0.5 + Math.sin(cycleTime * 1.5) * 0.5;
+  groundMat.emissiveIntensity = w.night * 0.55 * breathe;
+
+  const lampIntensity = w.night * 2.8;
+  lampHeadMat.emissiveIntensity = lampIntensity;
+  lampSpotLights.forEach(l => { l.intensity = lampIntensity; });
+
+  return w; // 返回天气状态供其他子系统使用
+}
+
+function updateClouds(delta, w) {
+  if (!cloudIM || !cloudMeta) return;
+  const m = new THREE.Matrix4();
+
+  for (let i = 0; i < cloudMeta.length; i++) {
+    cloudIM.getMatrixAt(i, m);
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    m.decompose(pos, quat, scl);
+
+    pos.x += cloudMeta[i].speed * delta * 2.5;
+    if (pos.x > 250) pos.x = -250;
+    pos.y = cloudMeta[i].baseY + Math.sin(cycleTime * 0.7 + pos.x * 0.01) * 4;
+
+    m.compose(pos, quat, scl);
+    cloudIM.setMatrixAt(i, m);
+  }
+
+  cloudIM.instanceMatrix.needsUpdate = true;
+  cloudIM.material.opacity = 0.08 + w.cloud * 0.85;
+}
+
+function updateRain(delta, w) {
+  if (!rainGeom || !rainMat) return;
+  if (w.rain > 0.01) {
+    rainMat.opacity = w.rain * 0.55;
+    const pos = rainGeom.attributes.position.array;
+    for (let i = 0; i < 2000; i++) {
+      pos[i * 3 + 1] -= delta * 28;
+      if (pos[i * 3 + 1] < 0) {
+        pos[i * 3 + 1] = 80 + Math.random() * 40;
+        pos[i * 3] = (Math.random() - 0.5) * 400;
+        pos[i * 3 + 2] = (Math.random() - 0.5) * 400;
+      }
+    }
+    rainGeom.attributes.position.needsUpdate = true;
+  } else {
+    rainMat.opacity = 0;
+  }
+}
+
+function updateEntryAnim() {
+  if (!entryAnim || !entryAnim.active) return;
+  const elapsed = performance.now() - entryAnim.startTime;
+  const raw = Math.min(elapsed / entryAnim.duration, 1.0);
+  const t = easeOutExpo(raw);
+  buildingGroup.position.y = -50 + 50 * t;
+  if (raw >= 1.0) {
+    buildingGroup.position.y = 0;
+    entryAnim.active = false;
+  }
+}
+
+function updateEnergyFlow(delta) {
+  if (!flowOrbIM || !flowOrbMeta) return;
+
+  for (let i = 0; i < flowOrbMeta.length; i++) {
+    const meta = flowOrbMeta[i];
+    meta.progress += meta.speed * delta * 2.5;
+    if (meta.progress > 1.0) meta.progress = 0;
+    const p = meta.progress;
+    const dist = (1 - p) * 240;
+    const { axis, fc, dir } = meta;
+
+    if (axis === 'x') dummy.position.set(dir * dist, 0.55, fc);
+    else dummy.position.set(fc, 0.55, dir * dist);
+    dummy.scale.setScalar(1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    flowOrbIM.setMatrixAt(i, dummy.matrix);
+
+    const brightness = 0.2 + p * 0.7;
+    flowOrbIM.setColorAt(i, new THREE.Color(0.00, brightness, brightness));
+  }
+
+  flowOrbIM.instanceMatrix.needsUpdate = true;
+  if (flowOrbIM.instanceColor) flowOrbIM.instanceColor.needsUpdate = true;
+}
+
+function updateDust(delta, w) {
+  if (!dustGeom || !dustMat) return;
+  const pos = dustGeom.attributes.position.array;
+  for (let i = 0; i < 400; i++) {
+    pos[i * 3 + 1] += (Math.sin(cycleTime * 2 + i * 0.5) * 0.02 + 0.01) * delta * 5;
+    pos[i * 3] += Math.cos(cycleTime * 1.3 + i * 0.7) * delta * 0.8;
+    if (pos[i * 3 + 1] > 80) pos[i * 3 + 1] = 2;
+    if (pos[i * 3 + 1] < 0) pos[i * 3 + 1] = 75;
+  }
+  dustGeom.attributes.position.needsUpdate = true;
+  dustMat.opacity = 0.2 + w.night * 0.4;
+}
+
+function updateIndicatorRings(delta, w) {
+  if (!coreModel) return;
+  const coreBox = new THREE.Box3().setFromObject(coreModel);
+  const ringY = coreBox.max.y + 2.0 + Math.sin(cycleTime * 2.5) * 0.6;
+  indicatorRing.position.set(0, ringY, 0);
+  indicatorRing.rotation.z += delta * 1.2;
+  innerRing.position.set(0, ringY, 0);
+  innerRing.rotation.z -= delta * 1.8;
+
+  const glowBoost = 1 + w.night * 1.5;
+  indicatorRing.material.emissiveIntensity = 1.2 * glowBoost;
+  innerRing.material.emissiveIntensity = 0.8 * glowBoost;
+}
+
+function updateTween() {
+  if (!tweenState || !tweenState.active) return;
+  const elapsed = performance.now() - tweenState.startTime;
+  const raw = Math.min(elapsed / tweenState.duration, 1.0);
+  const t = easeInOutCubic(raw);
+  camera.position.lerpVectors(tweenState.startPos, tweenState.endPos, t);
+  controls.target.lerpVectors(tweenState.startTarget, tweenState.endTarget, t);
+  if (raw >= 1.0) tweenState.active = false;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = Math.min(clock.getDelta(), 0.1);
+
+  const w = updateWeather(delta);
+  updateClouds(delta, w);
+  updateRain(delta, w);
+  updateEntryAnim();
+  updateEnergyFlow(delta);
+  updateDust(delta, w);
+  updateIndicatorRings(delta, w);
+  updateTween();
+
+  controls.update();
+  composer.render();
+}
+
+// ══════════════════════════════════════════════════════════════
+// (J) 启动入口
+// ══════════════════════════════════════════════════════════════
+(function main() {
+  console.log('%c ▣ 数字孪生校园绿能监测系统 %c · 未来派数据塔 ',
+    'color:#8060ff;font-size:16px;', 'color:#888;');
+  console.log('  ◆ 核心技术: Three.js + AIGC 特效');
+  console.log('  ◆ 250m地台 · 35m核心塔 · 40栋楼 · 3200棵树 · SpotLight路灯');
+
+  const loadingManager = initLoadingManager();
+  initScene();
+  initLights();
+  initObjects(loadingManager);
+  initUI();
+  animate();
+
+  console.log('  ◆ 快捷键: 1/2 视角切换 · V 植被开关 · N 昼夜锁定 · ESC 关闭面板');
+  console.log('  ◆ 项目已完成去人物化清理，校园监测系统运行稳定。');
+})();
+</script>
+</body>
+</html>
